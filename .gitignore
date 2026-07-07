@@ -1,0 +1,16 @@
+**/__pycache__/**
+.pytest_cache/
+.venv/
+
+# Runtime outputs and temporary batch folders
+examples/output/
+examples/input_batch_*/
+examples/input_single_*/
+examples/*_tmp/
+
+# Local model/vendor downloads
+third_party/
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
