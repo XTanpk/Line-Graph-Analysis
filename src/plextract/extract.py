@@ -30,6 +30,8 @@ def extract(
     backend: Literal["local", "modal"] = "local",
     axis_mode: Literal["auto", "single", "dual"] = "auto",
     line_axis_overrides: dict[str, str] | None = None,
+    inset_mode: Literal["auto", "none", "manual"] = "auto",
+    inset_regions: dict | list | None = None,
 ):
     match backend:
         case "local":
@@ -45,6 +47,8 @@ def extract(
                 output_dir,
                 axis_mode=axis_mode,
                 line_axis_overrides=line_axis_overrides,
+                inset_mode=inset_mode,
+                inset_regions=inset_regions,
             )
         case "modal":
             if not _check_modal_deps():

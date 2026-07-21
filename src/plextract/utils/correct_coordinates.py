@@ -15,6 +15,7 @@ Inputs:
 """
 
 import json
+import math
 import os
 import re
 from itertools import product
@@ -66,6 +67,8 @@ def sort_and_check_labels(
     axis_label_texts: dict,
     img_key: str,
     axis_mode: str = "auto",
+    scientific_exponent_hints: dict[str, int] | None = None,
+    scientific_value_hints: dict[str, float] | None = None,
 ):
     """
     This function makes sure that we can use the OCRed values by sorting them twice (value and position) and comparing.
@@ -99,8 +102,84 @@ def sort_and_check_labels(
     if axis_mode not in {"auto", "single", "dual"}:
         raise ValueError("axis_mode must be 'auto', 'single', or 'dual'")
 
+    def scientific_components(value: str):
+        normalized = (
+            str(value)
+            .strip()
+            .replace(",", ".")
+            .replace("×", "x")
+            .replace("X", "x")
+            .replace("−", "-")
+        )
+        match = re.search(
+            r"([+-]?\d+(?:\.\d+)?)\s*[x*]\s*10\s*(?:\^\s*)?\{?\s*([+-]?\d+)?",
+            normalized,
+        )
+        if not match:
+            return None
+        exponent_text = match.group(2)
+        exponent = int(exponent_text) if exponent_text else None
+        return float(match.group(1)), exponent, exponent_text
+
+    def infer_scientific_anchor(kind: str) -> int | None:
+        hint_key = "x" if kind == "xlabel" else "y"
+        if scientific_exponent_hints and hint_key in scientific_exponent_hints:
+            return int(scientific_exponent_hints[hint_key])
+        exponents = []
+        for key, value in axis_label_texts.items():
+            if kind not in key:
+                continue
+            components = scientific_components(value)
+            if components and components[1] is not None:
+                exponent = components[1]
+                digit_count = len(str(abs(exponent)))
+                exponents.append((exponent, digit_count))
+        if not exponents:
+            return None
+        counts = {}
+        for exponent, digit_count in exponents:
+            counts[(exponent, digit_count)] = counts.get((exponent, digit_count), 0) + 1
+        exponent, _ = max(
+            counts,
+            key=lambda item: (item[1], counts[item], abs(item[0])),
+        )
+        return exponent
+
+    scientific_anchors = {
+        "xlabel": infer_scientific_anchor("xlabel"),
+        "ylabel": infer_scientific_anchor("ylabel"),
+    }
+
     def axis_value_candidates(key: str, value: str) -> list[tuple[float, float]]:
         text = str(value).strip().replace(",", ".")
+        axis_kind = "xlabel" if "xlabel" in key else "ylabel"
+        scientific = scientific_components(text)
+        if scientific:
+            mantissa, exponent, _ = scientific
+            candidates = []
+
+            def add_scientific(candidate: float, penalty: float) -> None:
+                if not any(
+                    abs(candidate - existing) <= max(1e-300, abs(candidate) * 1e-12)
+                    for existing, _ in candidates
+                ):
+                    candidates.append((candidate, penalty))
+
+            anchor = scientific_anchors[axis_kind]
+            if exponent is not None:
+                mismatch_penalty = 0.0 if anchor is None or exponent == anchor else 0.4
+                add_scientific(mantissa * (10.0**exponent), mismatch_penalty)
+            if anchor is not None:
+                anchor_penalty = 0.05 if exponent is not None else 0.08
+                add_scientific(mantissa * (10.0**anchor), anchor_penalty)
+                if abs(mantissa) >= 2.0:
+                    add_scientific(mantissa * (10.0 ** (anchor - 1)), 0.08)
+                if abs(mantissa) < 2.0:
+                    add_scientific(mantissa * (10.0 ** (anchor + 1)), 0.08)
+            if not candidates:
+                add_scientific(mantissa, 0.3)
+            return candidates
+
         text = re.sub(r"[^0-9.+-]", "", text)
         if text in {"", ".", "-", "+", "-.", "+."}:
             raise ValueError(f"Could not parse axis value: {value}")
@@ -190,6 +269,13 @@ def sort_and_check_labels(
                 residual = 0.0
 
             penalty = sum(item[1] for item in combo)
+            hint_key = "x" if "xlabel" in items[0][0] else "y"
+            value_hint = (scientific_value_hints or {}).get(hint_key)
+            if value_hint and value_hint > 0:
+                nonzero_values = sorted(abs(value) for value in values if value != 0)
+                if nonzero_values:
+                    median_value = nonzero_values[len(nonzero_values) // 2]
+                    penalty += abs(math.log10(median_value / value_hint))
             score = residual + penalty
             if best_score is None or score < best_score:
                 best_score = score
@@ -1228,6 +1314,7 @@ def convert_data_points(
     input_dir: str | None = None,
     axis_mode: str = "auto",
     line_axis_overrides: dict[str, str] | None = None,
+    source_image_path: str | None = None,
 ):
     print("Converting data points now...")
     # Load the coordinates and line series data
@@ -1263,7 +1350,9 @@ def convert_data_points(
         ]
         return [points[index] for index in indexes]
 
-    source_image_path = _find_source_image(base_output_dir, img, input_dir)
+    source_image_path = source_image_path or _find_source_image(
+        base_output_dir, img, input_dir
+    )
     all_lineseries, line_names, warnings = _coordinate_lines_with_legends(
         all_lineseries=all_lineseries,
         label_coordinates=label_coordinates,
@@ -1363,6 +1452,9 @@ def correct_coordinates(
     input_dir: str | None = None,
     axis_mode: str = "auto",
     line_axis_overrides: dict[str, str] | None = None,
+    source_image_path: str | None = None,
+    scientific_exponent_hints: dict[str, int] | None = None,
+    scientific_value_hints: dict[str, float] | None = None,
 ):
     """
     Correct pixel coordinates to actual data values.
@@ -1395,6 +1487,8 @@ def correct_coordinates(
             axis_label_texts=axis_label_texts,
             img_key=img,
             axis_mode=axis_mode,
+            scientific_exponent_hints=scientific_exponent_hints,
+            scientific_value_hints=scientific_value_hints,
         )
 
         conversions = calc_conversion(coord_val_map)
@@ -1409,6 +1503,7 @@ def correct_coordinates(
             input_dir=input_dir,
             axis_mode=axis_mode,
             line_axis_overrides=line_axis_overrides,
+            source_image_path=source_image_path,
         )
     except Exception as e:
         print(f"\tCorrecting coordinates of {img} did not work!")

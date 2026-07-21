@@ -4,6 +4,7 @@ Local ChartDete wrapper for detecting chart elements.
 
 import os
 import json
+import math
 import cv2
 from pathlib import Path
 from huggingface_hub import snapshot_download
@@ -57,6 +58,154 @@ def _filter_legend_label_boxes(bounding_boxes: dict) -> list[list[float]]:
         if inside_area or beside_patch:
             filtered.append(label_box)
     return filtered
+
+
+def _box_area(box: list[float]) -> float:
+    return max(0.0, box[2] - box[0]) * max(0.0, box[3] - box[1])
+
+
+def _intersection_area(first: list[float], second: list[float]) -> float:
+    return max(0.0, min(first[2], second[2]) - max(first[0], second[0])) * max(
+        0.0, min(first[3], second[3]) - max(first[1], second[1])
+    )
+
+
+def _detect_plot_regions(
+    plot_boxes: list[list[float]],
+    image_shape: tuple[int, int],
+    inset_mode: str = "auto",
+    manual_regions: list[list[float]] | None = None,
+) -> list[dict]:
+    """Return one main plot and non-overlapping plot areas nested inside it."""
+    if inset_mode not in {"auto", "none", "manual"}:
+        raise ValueError("inset_mode must be 'auto', 'none', or 'manual'")
+
+    height, width = image_shape[:2]
+    credible = [box for box in plot_boxes if box[4] >= 0.2 and _box_area(box) > 0]
+    if credible:
+        main_box = max(credible, key=lambda box: (_box_area(box), box[4]))
+    elif plot_boxes:
+        main_box = max(plot_boxes, key=lambda box: box[4])
+    else:
+        main_box = [0.0, 0.0, float(width), float(height), 0.0]
+
+    regions = [
+        {
+            "id": "main",
+            "role": "main",
+            "bbox": list(main_box),
+            "source": "detected" if plot_boxes else "fallback",
+        }
+    ]
+    if inset_mode == "none":
+        return regions
+
+    candidates = []
+    if inset_mode == "manual":
+        for box in manual_regions or []:
+            if len(box) < 4:
+                continue
+            x1, y1, x2, y2 = box[:4]
+            candidate = [
+                max(0.0, min(float(width), float(x1))),
+                max(0.0, min(float(height), float(y1))),
+                max(0.0, min(float(width), float(x2))),
+                max(0.0, min(float(height), float(y2))),
+                float(box[4]) if len(box) > 4 else 1.0,
+            ]
+            if _box_area(candidate) > 0:
+                candidates.append((candidate, "manual"))
+    else:
+        main_area = max(1.0, _box_area(main_box))
+        for box in credible:
+            if box is main_box:
+                continue
+            area = _box_area(box)
+            area_ratio = area / main_area
+            containment = _intersection_area(box, main_box) / max(1.0, area)
+            if 0.025 <= area_ratio <= 0.7 and containment >= 0.9:
+                candidates.append((list(box), "auto"))
+
+    kept = []
+    for box, source in sorted(
+        candidates, key=lambda item: item[0][4], reverse=True
+    ):
+        duplicate = False
+        for existing, _ in kept:
+            intersection = _intersection_area(box, existing)
+            union = _box_area(box) + _box_area(existing) - intersection
+            if union > 0 and intersection / union >= 0.65:
+                duplicate = True
+                break
+        if not duplicate:
+            kept.append((box, source))
+
+    kept.sort(key=lambda item: (item[0][1], item[0][0]))
+    for index, (box, source) in enumerate(kept, start=1):
+        regions.append(
+            {
+                "id": f"inset_{index}",
+                "role": "inset",
+                "parent": "main",
+                "bbox": box,
+                "source": source,
+            }
+        )
+    return regions
+
+
+def _translate_box(box: list[float], origin: tuple[float, float]) -> list[float]:
+    return [
+        box[0] - origin[0],
+        box[1] - origin[1],
+        box[2] - origin[0],
+        box[3] - origin[1],
+        box[4],
+    ]
+
+
+def _translate_and_scale_box(
+    box: list[float], origin: tuple[float, float], scale: int
+) -> list[float]:
+    translated = _translate_box(box, origin)
+    return [
+        translated[0] * scale,
+        translated[1] * scale,
+        translated[2] * scale,
+        translated[3] * scale,
+        translated[4],
+    ]
+
+
+def _axis_box_belongs_to_region(
+    box: list[float], region_box: list[float], kind: str
+) -> bool:
+    center_x, center_y = _box_center(box)
+    width = max(1.0, region_box[2] - region_box[0])
+    height = max(1.0, region_box[3] - region_box[1])
+    if kind in {"xlabel", "x_title", "x_axis_area"}:
+        return (
+            region_box[0] - width * 0.05
+            <= center_x
+            <= region_box[2] + width * 0.05
+            and region_box[3] - height * 0.03
+            <= center_y
+            <= region_box[3] + height * 0.28
+        )
+    if kind in {"ylabel", "y_title", "y_axis_area"}:
+        return (
+            region_box[1] - height * 0.05
+            <= center_y
+            <= region_box[3] + height * 0.05
+            and region_box[0] - width * 0.4
+            <= center_x
+            <= region_box[0] + width * 0.03
+        )
+    return False
+
+
+def _inside_any_child(box: list[float], child_regions: list[dict]) -> bool:
+    return any(_center_inside(box, child["bbox"]) for child in child_regions)
 
 
 def _right_axis_candidates(
@@ -150,7 +299,13 @@ class ChartDete:
         self.device = device
         logger.info("Successfully loaded ChartDete!")
 
-    def inference(self, input_dir: str, output_dir: str) -> None:
+    def inference(
+        self,
+        input_dir: str,
+        output_dir: str,
+        inset_mode: str = "auto",
+        inset_regions: dict | list | None = None,
+    ) -> None:
         """
         Detect chart elements in all images in input_dir.
         
@@ -217,9 +372,40 @@ class ChartDete:
                 confidence_threshold = 0.9
                 label_coordinates = {}
 
-                plot_areas = sorted(
-                    bounding_boxes["plot_area"], key=lambda el: el[4], reverse=True
+                manual_regions = None
+                if isinstance(inset_regions, dict):
+                    manual_regions = inset_regions.get(Path(img_path).name)
+                    if manual_regions is None:
+                        manual_regions = inset_regions.get(Path(img_path).stem)
+                elif isinstance(inset_regions, list):
+                    manual_regions = inset_regions
+
+                regions = _detect_plot_regions(
+                    plot_boxes=bounding_boxes["plot_area"],
+                    image_shape=image.shape[:2],
+                    inset_mode=inset_mode,
+                    manual_regions=manual_regions,
                 )
+                image_height, image_width = image.shape[:2]
+                for region in regions[1:]:
+                    box = region["bbox"]
+                    region["crop_bbox"] = [
+                        max(0, int(box[0])),
+                        max(0, int(box[1])),
+                        min(image_width, int(box[2] + 0.999)),
+                        min(image_height, int(box[3] + 0.999)),
+                    ]
+                    crop_width = max(1.0, box[2] - box[0])
+                    crop_height = max(1.0, box[3] - box[1])
+                    region["scale"] = min(
+                        3,
+                        max(1, math.ceil(320.0 / min(crop_width, crop_height))),
+                    )
+                plot_areas = [region["bbox"] for region in regions]
+                child_regions = regions[1:]
+
+                with open(results_base_folder.parent / "plot_regions.json", "w") as f:
+                    json.dump(regions, f, indent=2)
 
                 if plot_areas:
                     highest_conf_pa = plot_areas[0]
@@ -266,16 +452,30 @@ class ChartDete:
 
                 # Crop bounding boxes from both 'xlabel' and 'ylabel'
                 cropped_x_labels = crop_bounding_boxes(
-                    image, bounding_boxes["xlabel"], confidence_threshold
+                    image,
+                    [
+                        box
+                        for box in bounding_boxes["xlabel"]
+                        if _axis_box_belongs_to_region(
+                            box, highest_conf_pa, "xlabel"
+                        )
+                        and not _inside_any_child(box, child_regions)
+                    ],
+                    0.5,
+                    suppress=True,
                 )
                 cropped_y_labels = crop_bounding_boxes(
                     image,
                     [
                         box
                         for box in bounding_boxes["ylabel"]
-                        if not plot_areas or _box_center(box)[0] <= plot_areas[0][2] + 2
+                        if _axis_box_belongs_to_region(
+                            box, highest_conf_pa, "ylabel"
+                        )
+                        and not _inside_any_child(box, child_regions)
                     ],
-                    confidence_threshold,
+                    0.5,
+                    suppress=True,
                 )
 
                 # Save cropped images
@@ -316,13 +516,25 @@ class ChartDete:
                         boxes = [
                             box
                             for box in boxes
-                            if _box_center(box)[1] >= plot_areas[0][3] - 2
+                            if _axis_box_belongs_to_region(
+                                box, plot_areas[0], "x_title"
+                            )
+                            and not _inside_any_child(box, child_regions)
                         ]
                     elif plot_areas and label == "y_title":
                         boxes = [
                             box
                             for box in boxes
-                            if _box_center(box)[0] <= plot_areas[0][0] + 5
+                            if _axis_box_belongs_to_region(
+                                box, plot_areas[0], "y_title"
+                            )
+                            and not _inside_any_child(box, child_regions)
+                        ]
+                    elif label == "legend_label":
+                        boxes = [
+                            box
+                            for box in boxes
+                            if not _inside_any_child(box, child_regions)
                         ]
                     cropped_labels = crop_bounding_boxes(
                         image,
@@ -380,6 +592,161 @@ class ChartDete:
                         path = str(results_base_folder / "cropped_chart_title_0.jpg")
                         cv2.imwrite(path, cropped_image)
                         label_coordinates[path] = [x1, y1, x2, y2, 0.01]
+
+                for region in child_regions:
+                    inset_root = results_base_folder.parent / "plots" / region["id"]
+                    inset_chartdete = inset_root / "chartdete"
+                    inset_chartdete.mkdir(parents=True, exist_ok=True)
+                    crop_x1, crop_y1, crop_x2, crop_y2 = region["crop_bbox"]
+                    inset_source = image[crop_y1:crop_y2, crop_x1:crop_x2]
+                    scale = region.get("scale", 1)
+                    if scale > 1:
+                        inset_source = cv2.resize(
+                            inset_source,
+                            None,
+                            fx=scale,
+                            fy=scale,
+                            interpolation=cv2.INTER_CUBIC,
+                        )
+                    cv2.imwrite(str(inset_root / "source.png"), inset_source)
+                    origin = (float(crop_x1), float(crop_y1))
+                    region_box = region["bbox"]
+
+                    selected_original = {}
+                    for kind, boxes in bounding_boxes.items():
+                        if kind == "plot_area":
+                            selected_original[kind] = [region_box]
+                        elif kind in {
+                            "xlabel",
+                            "x_title",
+                            "x_axis_area",
+                            "ylabel",
+                            "y_title",
+                            "y_axis_area",
+                        }:
+                            selected_original[kind] = [
+                                box
+                                for box in boxes
+                                if _axis_box_belongs_to_region(box, region_box, kind)
+                            ]
+                        else:
+                            selected_original[kind] = [
+                                box for box in boxes if _center_inside(box, region_box)
+                            ]
+
+                    local_bounding_boxes = {
+                        kind: [
+                            _translate_and_scale_box(box, origin, scale)
+                            for box in boxes
+                        ]
+                        for kind, boxes in selected_original.items()
+                    }
+                    with open(inset_chartdete / "bounding_boxes.json", "w") as f:
+                        json.dump(local_bounding_boxes, f)
+
+                    inset_coordinates = {
+                        "plot_area": _translate_and_scale_box(
+                            region_box, origin, scale
+                        )
+                    }
+
+                    def save_inset_crops(
+                        kind: str,
+                        boxes: list[list[float]],
+                        threshold: float,
+                        filename_kind: str | None = None,
+                    ) -> None:
+                        candidates = suppress_overlapping_boxes(
+                            [box for box in boxes if box[4] >= threshold]
+                        )
+                        for index, box in enumerate(candidates):
+                            x1, y1, x2, y2, _ = box
+                            pad_x = 8 if kind in {"xlabel", "ylabel"} else 2
+                            pad_y = 2 if kind in {"xlabel", "ylabel"} else 1
+                            crop = image[
+                                max(0, int(y1) - pad_y) : min(
+                                    image_height, int(y2 + 0.999) + pad_y
+                                ),
+                                max(0, int(x1) - pad_x) : min(
+                                    image_width, int(x2 + 0.999) + pad_x
+                                ),
+                            ]
+                            if crop.size == 0:
+                                continue
+                            if scale > 1:
+                                crop = cv2.resize(
+                                    crop,
+                                    None,
+                                    fx=scale,
+                                    fy=scale,
+                                    interpolation=cv2.INTER_CUBIC,
+                                )
+                            output_kind = filename_kind or kind
+                            path = str(
+                                inset_chartdete
+                                / f"cropped_{output_kind}_{index}.jpg"
+                            )
+                            cv2.imwrite(path, crop)
+                            inset_coordinates[path] = _translate_and_scale_box(
+                                box, origin, scale
+                            )
+
+                    save_inset_crops(
+                        "xlabel",
+                        selected_original.get("xlabel", []),
+                        0.12,
+                        "xlabels",
+                    )
+                    save_inset_crops(
+                        "ylabel",
+                        selected_original.get("ylabel", []),
+                        0.12,
+                        "ylabels",
+                    )
+                    save_inset_crops(
+                        "x_title", selected_original.get("x_title", []), 0.02
+                    )
+                    save_inset_crops(
+                        "y_title", selected_original.get("y_title", []), 0.05
+                    )
+
+                    inset_legend_boxes = _filter_legend_label_boxes(
+                        local_bounding_boxes
+                    )
+                    # Convert back to image coordinates for cropping.
+                    inset_legend_boxes = [
+                        [
+                            box[0] / scale + origin[0],
+                            box[1] / scale + origin[1],
+                            box[2] / scale + origin[0],
+                            box[3] / scale + origin[1],
+                            box[4],
+                        ]
+                        for box in inset_legend_boxes
+                    ]
+                    save_inset_crops(
+                        "legend_label", inset_legend_boxes, 0.05
+                    )
+
+                    inset_right_axis = _right_axis_candidates(
+                        bounding_boxes, region_box
+                    )
+                    save_inset_crops(
+                        "ylabel",
+                        inset_right_axis["ylabels"],
+                        0.025,
+                        "ylabels_right",
+                    )
+                    if inset_right_axis["y_title"] is not None:
+                        save_inset_crops(
+                            "y_title",
+                            [inset_right_axis["y_title"]],
+                            0.05,
+                            "y_title_right",
+                        )
+
+                    with open(inset_chartdete / "label_coordinates.json", "w") as f:
+                        json.dump(inset_coordinates, f)
 
                 with open(results_base_folder / "label_coordinates.json", "w") as f:
                     json.dump(label_coordinates, f)

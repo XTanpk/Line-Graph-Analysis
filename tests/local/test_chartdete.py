@@ -1,4 +1,5 @@
 from plextract.local.chartdete import (
+    _detect_plot_regions,
     _filter_legend_label_boxes,
     _right_axis_candidates,
 )
@@ -67,3 +68,36 @@ def test_right_axis_candidates_keep_coherent_low_confidence_ticks_and_title():
 
     assert candidates["ylabels"] == right_ticks
     assert candidates["y_title"] == right_title
+
+
+def test_detect_plot_regions_keeps_nested_inset_and_rejects_duplicate():
+    regions = _detect_plot_regions(
+        plot_boxes=[
+            [70.0, 5.0, 390.0, 275.0, 0.98],
+            [250.0, 55.0, 380.0, 182.0, 0.77],
+            [252.0, 57.0, 379.0, 181.0, 0.35],
+            [10.0, 290.0, 80.0, 350.0, 0.8],
+        ],
+        image_shape=(360, 420),
+        inset_mode="auto",
+    )
+
+    assert regions[0]["id"] == "main"
+    assert regions[0]["bbox"][:4] == [70.0, 5.0, 390.0, 275.0]
+    assert len(regions) == 2
+    assert regions[1]["id"] == "inset_1"
+    assert regions[1]["bbox"][:4] == [250.0, 55.0, 380.0, 182.0]
+    assert regions[1]["source"] == "auto"
+
+
+def test_detect_plot_regions_supports_manual_override():
+    regions = _detect_plot_regions(
+        plot_boxes=[[20.0, 10.0, 300.0, 240.0, 0.95]],
+        image_shape=(260, 330),
+        inset_mode="manual",
+        manual_regions=[[180.0, 25.0, 290.0, 115.0]],
+    )
+
+    assert [region["id"] for region in regions] == ["main", "inset_1"]
+    assert regions[1]["source"] == "manual"
+    assert regions[1]["bbox"] == [180.0, 25.0, 290.0, 115.0, 1.0]

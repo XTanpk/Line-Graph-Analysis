@@ -194,6 +194,38 @@ def test_sort_and_check_labels_detects_dual_y_axes():
     assert "ys_right" not in single
 
 
+def test_sort_and_check_labels_parses_scientific_notation_with_missing_exponents():
+    from plextract.utils.correct_coordinates import sort_and_check_labels
+
+    label_coordinates = {
+        "xlabel0": [0.0, 100.0, 5.0, 106.0, 1.0],
+        "xlabel1": [50.0, 100.0, 55.0, 106.0, 1.0],
+        "xlabel2": [100.0, 100.0, 105.0, 106.0, 1.0],
+        "ylabel0": [0.0, 100.0, 10.0, 106.0, 1.0],
+        "ylabel1": [0.0, 80.0, 10.0, 86.0, 1.0],
+        "ylabel2": [0.0, 60.0, 10.0, 66.0, 1.0],
+        "ylabel3": [0.0, 40.0, 10.0, 46.0, 1.0],
+        "ylabel4": [0.0, 20.0, 10.0, 26.0, 1.0],
+        "ylabel5": [0.0, 0.0, 10.0, 6.0, 1.0],
+    }
+    texts = {
+        "xlabel0": "0",
+        "xlabel1": "1",
+        "xlabel2": "2",
+        "ylabel0": "0.0",
+        "ylabel1": "2.0x10^",
+        "ylabel2": "4.0x10^",
+        "ylabel3": "6.0x10^",
+        "ylabel4": "8.0x10^",
+        "ylabel5": "1.0x10^7",
+    }
+
+    result = sort_and_check_labels(label_coordinates, texts, "scientific")
+    values = [item["val"] for item in result["ys"].values()]
+
+    assert values == pytest.approx([0, 2e6, 4e6, 6e6, 8e6, 1e7])
+
+
 def test_calc_conversion_supports_right_y_axis():
     from plextract.utils.correct_coordinates import calc_conversion
 

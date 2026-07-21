@@ -89,6 +89,33 @@ Dual-axis `data.json` files include `y_axes.left`, `y_axes.right`, and a
 `line_y_axes` mapping. The legacy `y_axis` field remains an alias for the left
 axis so existing consumers continue to work.
 
+### Embedded (Inset) Charts
+
+Local extraction detects chart areas nested inside the main plot by default.
+Each inset is enlarged, OCRed, and passed through LineFormer independently;
+the inset rectangle is masked while extracting the main chart.
+
+```python
+# Automatically detect inset charts (default)
+extract(input_dir="input", output_dir="output", inset_mode="auto")
+
+# Disable inset processing
+extract(input_dir="input", output_dir="output", inset_mode="none")
+
+# Supply fallback rectangles as [x1, y1, x2, y2]
+extract(
+    input_dir="input",
+    output_dir="output",
+    inset_mode="manual",
+    inset_regions={"figure.png": [[250, 56, 379, 182]]},
+)
+```
+
+The main chart remains in the existing top-level fields. A new `plots` array
+contains independent `main` and `inset_1`, `inset_2`, ... results with their
+bounding boxes, axes, legends, and curve data. This feature currently runs on
+the local backend.
+
 ### Input/Output Folder Structure
 
 **With Modal:**
