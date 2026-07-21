@@ -28,6 +28,8 @@ def extract(
     input_dir: str = "input",
     output_dir: str = "output",
     backend: Literal["local", "modal"] = "local",
+    axis_mode: Literal["auto", "single", "dual"] = "auto",
+    line_axis_overrides: dict[str, str] | None = None,
 ):
     match backend:
         case "local":
@@ -38,7 +40,12 @@ def extract(
                 )
             logger.info("Running plextract locally...")
             from .local import run_pipeline
-            run_pipeline(input_dir, output_dir)
+            run_pipeline(
+                input_dir,
+                output_dir,
+                axis_mode=axis_mode,
+                line_axis_overrides=line_axis_overrides,
+            )
         case "modal":
             if not _check_modal_deps():
                 raise ImportError(
@@ -68,7 +75,9 @@ def extract(
                     run_pipeline.remote(
                         remote_input, 
                         remote_output, 
-                        run_id
+                        run_id,
+                        axis_mode,
+                        line_axis_overrides,
                     )
                 logger.info("\tDone running the modal pipeline.")
                 logger.info("Downloading files from modal volume...")

@@ -135,6 +135,11 @@ class ChartDete:
                 highest_conf_pa = plot_areas[0]
 
                 label_coordinates["plot_area"] = highest_conf_pa
+                from ...local.chartdete import _box_center, _right_axis_candidates
+
+                right_axis = _right_axis_candidates(
+                    bounding_boxes, highest_conf_pa
+                )
 
                 # Function to crop bounding boxes
                 def crop_bounding_boxes(image, boxes, threshold):
@@ -143,7 +148,7 @@ class ChartDete:
                         x1, y1, x2, y2, confidence = box
                         if confidence >= threshold:
                             cropped_image = image[int(y1) : int(y2), int(x1) : int(x2)]
-                            cropped_images.append(cropped_image)
+                            cropped_images.append((cropped_image, box))
                     return cropped_images
 
                 # Crop bounding boxes from both 'x_title' and 'y_title'
@@ -151,11 +156,17 @@ class ChartDete:
                     image, bounding_boxes["xlabel"], confidence_threshold
                 )
                 cropped_y_labels = crop_bounding_boxes(
-                    image, bounding_boxes["ylabel"], confidence_threshold
+                    image,
+                    [
+                        box
+                        for box in bounding_boxes["ylabel"]
+                        if _box_center(box)[0] <= highest_conf_pa[2] + 2
+                    ],
+                    confidence_threshold,
                 )
 
                 # Save cropped images
-                for i, cropped_image in enumerate(cropped_x_labels):
+                for i, (cropped_image, box) in enumerate(cropped_x_labels):
                     path = os.path.join(
                         results_base_folder, Path(f"cropped_xlabels_{i}.jpg")
                     )
@@ -164,10 +175,10 @@ class ChartDete:
                         cropped_image,
                     )
 
-                    label_coordinates[path] = bounding_boxes["xlabel"][i]
+                    label_coordinates[path] = box
                     vol.commit()
 
-                for i, cropped_image in enumerate(cropped_y_labels):
+                for i, (cropped_image, box) in enumerate(cropped_y_labels):
                     path = os.path.join(
                         results_base_folder, Path(f"cropped_ylabels_{i}.jpg")
                     )
@@ -175,7 +186,20 @@ class ChartDete:
                         path,
                         cropped_image,
                     )
-                    label_coordinates[path] = bounding_boxes["ylabel"][i]
+                    label_coordinates[path] = box
+                    vol.commit()
+
+                for i, box in enumerate(right_axis["ylabels"]):
+                    x1, y1, x2, y2, _ = box
+                    cropped_image = image[int(y1) : int(y2), int(x1) : int(x2)]
+                    if cropped_image.size == 0:
+                        continue
+                    path = os.path.join(
+                        results_base_folder,
+                        Path(f"cropped_ylabels_right_{i}.jpg"),
+                    )
+                    cv2.imwrite(path, cropped_image)
+                    label_coordinates[path] = box
                     vol.commit()
 
                 with open(f"{results_base_folder}/label_coordinates.json", "w") as f:

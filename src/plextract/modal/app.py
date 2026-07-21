@@ -14,7 +14,13 @@ image = (
 
 
 @modal_app.function(image=image, volumes={"/data": vol})
-def run_pipeline(input_dir, output_dir, run_id):
+def run_pipeline(
+    input_dir,
+    output_dir,
+    run_id,
+    axis_mode="auto",
+    line_axis_overrides=None,
+):
     import os
     from ..utils import logger
 
@@ -88,7 +94,13 @@ def run_pipeline(input_dir, output_dir, run_id):
 
     print("Correcting coordinates...")
     for img in os.listdir(BASE_INPUT):
-        correct_coordinates(BASE_OUTPUT, img)
+        correct_coordinates(
+            BASE_OUTPUT,
+            img,
+            input_dir=BASE_INPUT,
+            axis_mode=axis_mode,
+            line_axis_overrides=line_axis_overrides,
+        )
 
     vol.commit()
 

@@ -1,0 +1,171 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="850" viewBox="0 0 1500 850">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#111"/>
+    </marker>
+    <style>
+      .font { font-family: Arial, 'Microsoft YaHei', sans-serif; fill: #111; }
+      .title { font-size: 26px; font-weight: 700; }
+      .text { font-size: 17px; }
+      .small { font-size: 14px; }
+      .tiny { font-size: 11px; }
+      .box { stroke: #222; stroke-width: 2; }
+      .arrow { stroke: #111; stroke-width: 3; fill: none; marker-end: url(#arrow); }
+      .thin-arrow { stroke: #111; stroke-width: 2; fill: none; marker-end: url(#arrow); }
+      .grid { stroke: #d8d8d8; stroke-width: 1; }
+      .axis { stroke: #111; stroke-width: 2; }
+      .dash { fill: none; stroke: #b5b5b5; stroke-width: 8; stroke-dasharray: 26 24; }
+    </style>
+  </defs>
+
+  <rect width="1500" height="850" fill="#fff"/>
+  <text x="750" y="42" class="font title" text-anchor="middle">折线图数值解析流程</text>
+
+  <!-- Input chart -->
+  <g transform="translate(35,160)">
+    <rect x="0" y="0" width="275" height="178" fill="#f8f8fb" stroke="#111" stroke-width="2"/>
+    <line x1="55" y1="25" x2="55" y2="145" class="axis"/>
+    <line x1="55" y1="145" x2="252" y2="145" class="axis"/>
+    <line x1="55" y1="54" x2="252" y2="54" class="grid"/>
+    <line x1="55" y1="89" x2="252" y2="89" class="grid"/>
+    <line x1="55" y1="122" x2="252" y2="122" class="grid"/>
+    <line x1="105" y1="25" x2="105" y2="145" class="grid"/>
+    <line x1="155" y1="25" x2="155" y2="145" class="grid"/>
+    <line x1="205" y1="25" x2="205" y2="145" class="grid"/>
+    <polyline points="60,46 94,52 130,60 164,65 200,76 247,88" fill="none" stroke="#0875d1" stroke-width="3"/>
+    <polyline points="60,136 95,134 130,128 164,121 200,107 247,101" fill="none" stroke="#ff6a1a" stroke-width="3"/>
+    <text x="138" y="169" class="font tiny" text-anchor="middle">paper line chart</text>
+    <text x="138" y="215" class="font text" text-anchor="middle">输入文献折线图</text>
+  </g>
+
+  <path d="M 320 249 L 385 249" class="arrow"/>
+
+  <!-- Main pipeline -->
+  <rect x="385" y="82" width="735" height="335" fill="none" stroke="#fff200" stroke-width="8"/>
+  <text x="752" y="112" class="font small" text-anchor="middle">本项目主解析流程</text>
+
+  <g transform="translate(415,150)">
+    <rect x="0" y="0" width="165" height="64" fill="#cfe3f8" class="box"/>
+    <text x="82.5" y="38" class="font small" text-anchor="middle">ChartDete</text>
+    <text x="82.5" y="88" class="font title" fill="#b60000" text-anchor="middle">+</text>
+    <rect x="58" y="116" width="36" height="160" fill="#fff383" class="box"/>
+    <text x="76" y="196" class="font small" transform="rotate(90 76 196)" text-anchor="middle">图表区域特征</text>
+  </g>
+
+  <path d="M 520 286 L 615 286" class="arrow"/>
+
+  <g transform="translate(615,205)">
+    <rect x="0" y="0" width="54" height="162" fill="#c7e983" class="box"/>
+    <text x="27" y="81" class="font small" transform="rotate(90 27 81)" text-anchor="middle">OCR 文字识别</text>
+  </g>
+
+  <path d="M 680 286 L 755 286" class="arrow"/>
+
+  <g transform="translate(755,205)">
+    <rect x="0" y="0" width="54" height="162" fill="#ffd4a7" class="box"/>
+    <text x="27" y="81" class="font small" transform="rotate(90 27 81)" text-anchor="middle">坐标轴刻度</text>
+  </g>
+
+  <path d="M 820 286 L 895 286" class="arrow"/>
+
+  <g transform="translate(765,150)">
+    <rect x="0" y="0" width="190" height="64" fill="#ff5fb3" class="box"/>
+    <text x="95" y="38" class="font small" text-anchor="middle">LineFormer 曲线点</text>
+    <path d="M 95 76 L 95 130" class="arrow"/>
+  </g>
+
+  <g transform="translate(895,205)">
+    <rect x="0" y="0" width="58" height="162" fill="#00d7dd" class="box"/>
+    <text x="29" y="81" class="font small" transform="rotate(90 29 81)" text-anchor="middle">像素到数值转换</text>
+  </g>
+
+  <path d="M 965 286 L 1035 286" class="arrow"/>
+
+  <g transform="translate(1035,205)">
+    <rect x="0" y="0" width="54" height="162" fill="#ffe86a" stroke="#ff37a8" stroke-width="2"/>
+    <text x="27" y="81" class="font small" transform="rotate(90 27 81)" text-anchor="middle">图例曲线匹配</text>
+  </g>
+
+  <path d="M 1098 286 L 1168 286" class="arrow"/>
+
+  <g transform="translate(1168,205)">
+    <rect x="0" y="0" width="62" height="162" fill="#ff9393" class="box"/>
+    <text x="31" y="81" class="font small" transform="rotate(90 31 81)" text-anchor="middle">data.json 输出</text>
+  </g>
+
+  <path d="M 1238 286 L 1292 286" class="arrow"/>
+
+  <!-- Output -->
+  <g transform="translate(1305,130)">
+    <rect x="0" y="0" width="175" height="142" fill="#f3f5fa" stroke="none"/>
+    <line x1="30" y1="18" x2="30" y2="116" class="axis"/>
+    <line x1="30" y1="116" x2="160" y2="116" class="axis"/>
+    <line x1="30" y1="43" x2="160" y2="43" class="grid"/>
+    <line x1="30" y1="72" x2="160" y2="72" class="grid"/>
+    <line x1="30" y1="98" x2="160" y2="98" class="grid"/>
+    <polyline points="34,28 60,37 86,46 112,56 138,67 160,78" fill="none" stroke="#0875d1" stroke-width="2.4"/>
+    <polyline points="34,109 60,106 86,98 112,100 138,86 160,82" fill="none" stroke="#ff6a1a" stroke-width="2.4"/>
+    <circle cx="34" cy="28" r="2.5" fill="#d00"/>
+    <circle cx="60" cy="37" r="2.5" fill="#d00"/>
+    <circle cx="86" cy="46" r="2.5" fill="#d00"/>
+    <circle cx="112" cy="56" r="2.5" fill="#d00"/>
+    <circle cx="138" cy="67" r="2.5" fill="#d00"/>
+    <circle cx="160" cy="78" r="2.5" fill="#d00"/>
+    <circle cx="34" cy="109" r="2.5" fill="#d00"/>
+    <circle cx="60" cy="106" r="2.5" fill="#d00"/>
+    <circle cx="86" cy="98" r="2.5" fill="#d00"/>
+    <circle cx="112" cy="100" r="2.5" fill="#d00"/>
+    <circle cx="138" cy="86" r="2.5" fill="#d00"/>
+    <circle cx="160" cy="82" r="2.5" fill="#d00"/>
+    <text x="87" y="-8" class="font tiny" text-anchor="middle">30 sampled points</text>
+  </g>
+  <rect x="1296" y="330" width="190" height="58" fill="#ffc7c0" stroke="#d36e63" stroke-width="2"/>
+  <text x="1391" y="356" class="font small" text-anchor="middle">结构化数值数据</text>
+  <text x="1391" y="376" class="font small" text-anchor="middle">标题 / 坐标轴 / 曲线点</text>
+
+  <!-- Lower feedback region -->
+  <rect x="70" y="470" width="1075" height="310" class="dash"/>
+
+  <g transform="translate(115,580)">
+    <rect x="0" y="0" width="128" height="76" fill="#dff5d4" stroke="#78b36d" stroke-width="2"/>
+    <text x="64" y="32" class="font small" text-anchor="middle">人工校验</text>
+    <text x="64" y="56" class="font small" text-anchor="middle">真实数据点</text>
+  </g>
+
+  <path d="M 250 618 L 330 618" class="thin-arrow"/>
+  <text x="290" y="604" class="font small" text-anchor="middle">对齐</text>
+
+  <g transform="translate(338,520)">
+    <rect x="0" y="0" width="130" height="92" fill="#dff5d4" stroke="#78b36d" stroke-width="2"/>
+    <text x="65" y="35" class="font small" text-anchor="middle">GT keypoints</text>
+    <text x="65" y="60" class="font small" text-anchor="middle">trusted CSV</text>
+    <rect x="0" y="92" width="130" height="90" fill="#efefef" stroke="#777" stroke-width="2"/>
+    <text x="65" y="142" class="font small" text-anchor="middle">缺线 / 遮挡</text>
+  </g>
+
+  <text x="510" y="635" class="font title" fill="#b60000" text-anchor="middle">+</text>
+
+  <g transform="translate(545,520)">
+    <rect x="0" y="0" width="100" height="182" fill="#c8c8c8" stroke="#777" stroke-width="2"/>
+    <text x="50" y="91" class="font small" transform="rotate(90 50 91)" text-anchor="middle">warnings</text>
+  </g>
+
+  <path d="M 690 615 L 815 615" class="arrow"/>
+
+  <g transform="translate(828,570)">
+    <rect x="0" y="0" width="205" height="90" fill="#e5d6ef" stroke="#9d75be" stroke-width="2"/>
+    <line x1="22" y1="0" x2="22" y2="90" stroke="#9d75be" stroke-width="2"/>
+    <line x1="183" y1="0" x2="183" y2="90" stroke="#9d75be" stroke-width="2"/>
+    <text x="102" y="42" class="font small" text-anchor="middle">质量评分 / 失败原因</text>
+    <text x="102" y="64" class="font small" text-anchor="middle">confidence &amp; error report</text>
+  </g>
+
+  <path d="M 930 565 C 870 495 750 505 745 430" class="thin-arrow"/>
+  <text x="820" y="516" class="font small" text-anchor="middle">反馈优化阈值</text>
+
+  <!-- Big feedback arrow from output to QC -->
+  <path d="M 1410 414 L 1125 650" stroke="#111" stroke-width="2.5" fill="none"/>
+  <path d="M 1390 392 L 1434 441 L 1398 436 L 1143 650 L 1125 650 L 1136 636 Z" fill="#fff" stroke="#111" stroke-width="2.5"/>
+
+  <text x="85" y="740" class="font small">失败类型：OCR 错误 / 坐标轴缺失 / LineFormer 漏线 / 图例匹配不确定</text>
+</svg>

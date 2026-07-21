@@ -63,6 +63,32 @@ extract(input_dir="input", output_dir="output", backend="local")
 extract(input_dir="input", output_dir="output", backend="modal")
 ```
 
+### Single and Dual Y Axes
+
+The default `axis_mode="auto"` detects whether each chart has one or two y axes.
+Callers can force a mode when the document parser already knows the chart type:
+
+```python
+# Automatic detection (default)
+extract(input_dir="input", output_dir="output", axis_mode="auto")
+
+# Explicit single- or dual-axis parsing
+extract(input_dir="input", output_dir="output", axis_mode="single")
+extract(input_dir="input", output_dir="output", axis_mode="dual")
+
+# Resolve an ambiguous curve-to-axis assignment by final curve name
+extract(
+    input_dir="input",
+    output_dir="output",
+    axis_mode="dual",
+    line_axis_overrides={"temperature": "left", "pressure": "right"},
+)
+```
+
+Dual-axis `data.json` files include `y_axes.left`, `y_axes.right`, and a
+`line_y_axes` mapping. The legacy `y_axis` field remains an alias for the left
+axis so existing consumers continue to work.
+
 ### Input/Output Folder Structure
 
 **With Modal:**

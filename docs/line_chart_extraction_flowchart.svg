@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1140" viewBox="0 0 1400 1140">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#334155"/></marker>
+    <style>
+      .t{font-family:'Microsoft YaHei','Noto Sans CJK SC',Arial,sans-serif;fill:#172033;text-anchor:middle}.title{font-size:30px;font-weight:700}.h{font-size:20px;font-weight:700}.s{font-size:16px}.edge{fill:none;stroke:#334155;stroke-width:2.5;marker-end:url(#arrow)}.label{font-size:15px;font-weight:700;fill:#475569}.box{stroke-width:2}.shadow{filter:drop-shadow(0 3px 3px rgba(15,23,42,.12))}
+    </style>
+  </defs>
+  <rect width="1400" height="1080" fill="#ffffff"/>
+  <text x="700" y="48" class="t title">折线图数据解析流程</text>
+  <path class="edge" d="M700 145V195H380V235"/>
+  <path class="edge" d="M700 145V195H1020V235"/>
+  <path class="edge" d="M380 325V385"/>
+  <path class="edge" d="M1020 325V385"/>
+  <path class="edge" d="M380 475V535"/>
+  <path class="edge" d="M380 625V650H620V680"/>
+  <path class="edge" d="M1020 475V650H780V680"/>
+  <path class="edge" d="M700 760V815"/>
+  <path class="edge" d="M700 905V942"/>
+  <path class="edge" d="M700 1030V1060"/>
+  <path class="edge" d="M810 986H1060"/>
+  <text x="890" y="973" class="t label">否</text>
+  <text x="724" y="1046" class="t label">是</text>
+  <polygon class="box shadow" points="570,75 850,75 830,145 550,145" fill="#fff2cc" stroke="#d6b656"/>
+  <text x="700" y="118" class="t h">输入文献折线图</text>
+  <rect class="box shadow" x="240" y="235" width="280" height="90" fill="#dae8fc" stroke="#6c8ebf"/>
+  <text x="380" y="274" class="t h">图表元素检测</text><text x="380" y="302" class="t s">ChartDete</text>
+  <rect class="box shadow" x="880" y="235" width="280" height="90" fill="#d5e8d4" stroke="#82b366"/>
+  <text x="1020" y="274" class="t h">曲线轨迹提取</text><text x="1020" y="302" class="t s">LineFormer</text>
+  <rect class="box shadow" x="240" y="385" width="280" height="90" fill="#eaf2f8" stroke="#6c8ebf"/>
+  <text x="380" y="422" class="t h">区域定位</text><text x="380" y="451" class="t s">绘图区、坐标轴、刻度、标题与图例</text>
+  <rect class="box shadow" x="880" y="385" width="280" height="90" fill="#e8f5e9" stroke="#82b366"/>
+  <text x="1020" y="422" class="t h">像素点预测</text><text x="1020" y="451" class="t s">提取各条曲线的像素坐标序列</text>
+  <rect class="box shadow" x="240" y="535" width="280" height="90" fill="#e1d5e7" stroke="#9673a6"/>
+  <text x="380" y="574" class="t h">OCR 文字识别</text><text x="380" y="602" class="t s">刻度值、轴标题、图表标题、图例名称</text>
+  <text x="505" y="642" class="t label">文字与刻度信息</text><text x="900" y="642" class="t label">曲线像素点</text>
+  <rect class="box shadow" x="560" y="680" width="280" height="80" fill="#ffe6cc" stroke="#d79b00"/>
+  <text x="700" y="715" class="t h">坐标标定与数值转换</text><text x="700" y="742" class="t s">像素坐标 → 真实数据坐标</text>
+  <rect class="box shadow" x="560" y="815" width="280" height="90" fill="#f8cecc" stroke="#b85450"/>
+  <text x="700" y="854" class="t h">图例与曲线匹配</text><text x="700" y="882" class="t s">依据颜色、位置和轨迹完成名称对应</text>
+  <polygon class="box shadow" points="700,942 810,986 700,1030 590,986" fill="#fff2cc" stroke="#d6b656"/>
+  <text x="700" y="982" class="t s" font-weight="700">结果完整</text><text x="700" y="1004" class="t s" font-weight="700">且可信？</text>
+  <rect class="box shadow" x="1060" y="946" width="270" height="80" fill="#f8cecc" stroke="#b85450"/>
+  <text x="1195" y="979" class="t h">记录 warnings</text><text x="1195" y="1007" class="t s">缺线、错配或 OCR 异常</text>
+  <polygon class="box shadow" points="520,1060 900,1060 875,1120 495,1120" fill="#d5e8d4" stroke="#82b366"/>
+  <text x="700" y="1087" class="t h">输出 data.json</text>
+  <text x="700" y="1111" class="t s">标题、坐标轴、曲线名称及每线 30 个数据点</text>
+</svg>

@@ -1,61 +1,54 @@
-"""
-Local TrOCR wrapper for OCR on axis labels.
-"""
+"""Local PP-OCRv6 wrapper for chart text recognition."""
 
-from PIL import Image, ImageOps, ImageFilter
+import json
+import os
 import re
+from typing import Any
+
 import numpy as np
-from transformers import TrOCRProcessor, VisionEncoderDecoderModel
+from PIL import Image, ImageFilter, ImageOps
 
 from ..utils import logger
 
 
+PADDLE_OCR_MODEL = "PP-OCRv6_medium_rec"
+SCIENTIFIC_SYMBOLS = set("%°℃±µμΩαβγδεζηθικλνξοπρστυφχψω²³⁰⁻⁺×·/_().,[]{}:+−=")
+
+
+def _select_ocr_device(configured_device: str, cuda_available: bool) -> str:
+    if configured_device:
+        return configured_device
+    return "gpu:0" if cuda_available else "cpu"
+
+
 class OCRModel:
-    def __init__(self):
-        """Initialize TrOCR model."""
-        logger.info("Loading TrOCR model...")
-        
-        self.processor = TrOCRProcessor.from_pretrained(
-            "microsoft/trocr-base-handwritten"
+    def __init__(self, predictor: Any | None = None):
+        """Load PP-OCRv6 medium, or use an injected predictor in tests."""
+        self.model_name = os.getenv("PLEXTRACT_OCR_MODEL", PADDLE_OCR_MODEL)
+        if predictor is not None:
+            self.predictor = predictor
+            return
+
+        logger.info(f"Loading PaddleOCR model {self.model_name}...")
+        import paddle
+        from paddleocr import TextRecognition
+
+        kwargs: dict[str, Any] = {"model_name": self.model_name}
+        device = _select_ocr_device(
+            os.getenv("PLEXTRACT_OCR_DEVICE", "").strip(),
+            cuda_available=paddle.device.is_compiled_with_cuda(),
         )
-        self.model = VisionEncoderDecoderModel.from_pretrained(
-            "microsoft/trocr-base-handwritten"
-        )
-        try:
-            from rapidocr_onnxruntime import RapidOCR
+        engine = os.getenv("PLEXTRACT_OCR_ENGINE", "").strip()
+        kwargs["device"] = device
+        if engine:
+            kwargs["engine"] = engine
 
-            self.printed_ocr = RapidOCR()
-        except Exception as e:
-            logger.warning(f"RapidOCR unavailable, falling back to TrOCR for titles: {e}")
-            self.printed_ocr = None
+        self.predictor = TextRecognition(**kwargs)
+        logger.info(f"Successfully loaded PaddleOCR model {self.model_name}")
 
-        try:
-            import torch
-            from PIL import Image as PILImage
-
-            if not hasattr(PILImage, "ANTIALIAS"):
-                PILImage.ANTIALIAS = PILImage.Resampling.LANCZOS
-
-            import easyocr
-
-            self.easyocr_reader = easyocr.Reader(
-                ["en"], gpu=torch.cuda.is_available()
-            )
-        except Exception as e:
-            logger.warning(f"EasyOCR unavailable, falling back to RapidOCR/TrOCR: {e}")
-            self.easyocr_reader = None
-        
-        logger.info("Successfully loaded TrOCR!")
-
-    def _ocr_image(self, image: Image.Image) -> str:
-        pixel_values = self.processor(image, return_tensors="pt").pixel_values
-        generated_ids = self.model.generate(pixel_values, max_new_tokens=32)
-
-        return self.processor.batch_decode(
-            generated_ids, skip_special_tokens=True
-        )[0].strip()
-
-    def _preprocess_text_image(self, image: Image.Image, target_height: int = 64) -> Image.Image:
+    def _preprocess_text_image(
+        self, image: Image.Image, target_height: int = 64
+    ) -> Image.Image:
         image = image.convert("RGB")
         scale = max(1, min(8, round(target_height / max(1, image.height))))
         image = ImageOps.expand(image, border=4, fill="white")
@@ -71,318 +64,208 @@ class OCRModel:
         cleaned = re.sub(r"^[_|]+(?=[A-Za-z0-9])", "", cleaned)
         return cleaned.strip()
 
+    @staticmethod
+    def _result_payload(result: Any) -> dict[str, Any]:
+        data = getattr(result, "json", result)
+        if callable(data):
+            data = data()
+        if isinstance(data, str):
+            data = json.loads(data)
+        if hasattr(data, "to_dict"):
+            data = data.to_dict()
+        if not isinstance(data, dict):
+            try:
+                data = dict(data)
+            except (TypeError, ValueError):
+                return {}
+        payload = data.get("res", data)
+        return payload if isinstance(payload, dict) else {}
+
+    def _ocr_paddle_image(self, image: Image.Image) -> tuple[str, float]:
+        rgb = np.asarray(image.convert("RGB"))
+        bgr = np.ascontiguousarray(rgb[:, :, ::-1])
+        results = self.predictor.predict(input=bgr, batch_size=1)
+        result = next(iter(results), None)
+        if result is None:
+            return "", 0.0
+
+        payload = self._result_payload(result)
+        text = self._clean_ocr_text(str(payload.get("rec_text", "")))
+        try:
+            confidence = float(payload.get("rec_score", 0.0))
+        except (TypeError, ValueError):
+            confidence = 0.0
+        return text, confidence
+
+    def _candidate_variants(
+        self, image: Image.Image, target_heights: tuple[int, ...] = (64, 96)
+    ) -> list[Image.Image]:
+        return [image.convert("RGB")] + [
+            self._preprocess_text_image(image, target_height=height)
+            for height in target_heights
+        ]
+
+    def _read_candidates(
+        self, variants: list[Image.Image]
+    ) -> list[tuple[str, float]]:
+        candidates: list[tuple[str, float]] = []
+        seen: set[str] = set()
+        for variant in variants:
+            text, confidence = self._ocr_paddle_image(variant)
+            if text and text not in seen:
+                candidates.append((text, confidence))
+                seen.add(text)
+        return candidates
+
+    def _unsupported_character_count(self, text: str) -> int:
+        return sum(
+            1
+            for char in text
+            if not (
+                char.isalnum()
+                or char.isspace()
+                or "\u4e00" <= char <= "\u9fff"
+                or "\u0370" <= char <= "\u03ff"
+                or char in SCIENTIFIC_SYMBOLS
+            )
+        )
+
     def _score_axis_title_text(self, text: str) -> tuple[int, int, int, int]:
         cleaned = text.strip()
         letters = len(re.findall(r"[A-Za-z]", cleaned))
+        cjk = len(re.findall(r"[\u4e00-\u9fff]", cleaned))
+        greek = len(re.findall(r"[\u0370-\u03ff]", cleaned))
         digits = len(re.findall(r"\d", cleaned))
-        bad_short = int(cleaned.lower() in {"", "0 0", "0 2", "2 2", "2", "g.", "og", "us.", "."})
-        repeated_parts = int(len(set(cleaned.split())) == 1 and len(cleaned.split()) > 1)
-        return (bad_short * -10, letters * 3 - digits, len(cleaned), repeated_parts * -2)
-
-    def _ocr_printed_image(self, image: Image.Image) -> tuple[str, float]:
-        if self.printed_ocr is None:
-            return "", 0.0
-
-        result, _ = self.printed_ocr(np.array(image.convert("RGB")))
-        if not result:
-            return "", 0.0
-
-        text = self._join_rapidocr_result(result)
-        confidence = sum(item[2] for item in result) / len(result)
-        return text, confidence
-
-    def _ocr_easy_image(
-        self, image: Image.Image, rotation_info: list[int] | None = None
-    ) -> tuple[str, float]:
-        if self.easyocr_reader is None:
-            return "", 0.0
-
-        kwargs = {}
-        if rotation_info:
-            kwargs["rotation_info"] = rotation_info
-
-        result = self.easyocr_reader.readtext(
-            np.array(image.convert("RGB")),
-            detail=1,
-            paragraph=False,
-            **kwargs,
+        symbols = sum(char in SCIENTIFIC_SYMBOLS for char in cleaned)
+        unsupported = self._unsupported_character_count(cleaned)
+        bad_short = int(
+            cleaned.lower()
+            in {"", "0 0", "0 2", "2 2", "2", "g.", "og", "us.", "."}
         )
-        if not result:
-            return "", 0.0
+        repeated_parts = int(
+            len(set(cleaned.split())) == 1 and len(cleaned.split()) > 1
+        )
+        return (
+            bad_short * -10,
+            letters * 3
+            + cjk * 5
+            + greek * 3
+            + min(digits, 4)
+            + min(symbols, 3)
+            - unsupported * 3,
+            len(cleaned),
+            repeated_parts * -2,
+        )
 
-        parts = []
-        for box, text, confidence in result:
-            text = str(text).strip()
-            if not text:
-                continue
-            xs = [point[0] for point in box]
-            ys = [point[1] for point in box]
-            parts.append(
-                {
-                    "text": text,
-                    "confidence": float(confidence),
-                    "x1": min(xs),
-                    "x2": max(xs),
-                    "y1": min(ys),
-                    "y2": max(ys),
-                }
-            )
-        if not parts:
-            return "", 0.0
-
-        parts = sorted(parts, key=lambda item: (item["y1"], item["x1"]))
-        median_height = float(np.median([part["y2"] - part["y1"] for part in parts]))
-        lines = []
-        for part in parts:
-            for line in lines:
-                if abs(part["y1"] - line["y1"]) <= max(4.0, median_height * 0.65):
-                    line["parts"].append(part)
-                    line["y1"] = min(line["y1"], part["y1"])
-                    break
-            else:
-                lines.append({"y1": part["y1"], "parts": [part]})
-
-        text_lines = []
-        confidences = []
-        for line in sorted(lines, key=lambda item: item["y1"]):
-            ordered_parts = sorted(line["parts"], key=lambda item: item["x1"])
-            output = ""
-            previous = None
-            line_height = float(
-                np.median([part["y2"] - part["y1"] for part in ordered_parts])
-            )
-            for part in ordered_parts:
-                if previous is not None:
-                    gap = part["x1"] - previous["x2"]
-                    if gap > line_height * 0.35:
-                        output += " "
-                output += part["text"]
-                confidences.append(part["confidence"])
-                previous = part
-            if output.strip():
-                text_lines.append(output.strip())
-
-        text = self._clean_ocr_text(" ".join(text_lines))
-        confidence = sum(confidences) / max(1, len(confidences))
-        return text, confidence
-
-    def _join_rapidocr_result(self, result) -> str:
-        if not result:
-            return ""
-
-        parts = []
-        for box, text, confidence in result:
-            xs = [point[0] for point in box]
-            ys = [point[1] for point in box]
-            parts.append(
-                {
-                    "text": str(text).strip(),
-                    "confidence": confidence,
-                    "x1": min(xs),
-                    "x2": max(xs),
-                    "y1": min(ys),
-                    "y2": max(ys),
-                }
-            )
-
-        filtered = []
-        for part in sorted(parts, key=lambda item: item["confidence"], reverse=True):
-            width = max(1, part["x2"] - part["x1"])
-            height = max(1, part["y2"] - part["y1"])
-            area = width * height
-            keep = True
-            for existing in filtered:
-                ix1 = max(part["x1"], existing["x1"])
-                iy1 = max(part["y1"], existing["y1"])
-                ix2 = min(part["x2"], existing["x2"])
-                iy2 = min(part["y2"], existing["y2"])
-                overlap = max(0, ix2 - ix1) * max(0, iy2 - iy1)
-                if overlap / area > 0.65 and (
-                    part["text"] in existing["text"]
-                    or len(part["text"]) <= len(existing["text"])
-                ):
-                    keep = False
-                    break
-            if keep:
-                filtered.append(part)
-
-        filtered = sorted(filtered, key=lambda item: item["x1"])
-        avg_height = sum(item["y2"] - item["y1"] for item in filtered) / max(1, len(filtered))
-
-        output = ""
-        previous = None
-        for part in filtered:
-            if previous is not None:
-                gap = part["x1"] - previous["x2"]
-                if gap > avg_height * 0.45:
-                    output += " "
-            output += part["text"]
-            previous = part
-
-        return self._clean_ocr_text(output)
-
-    def _score_legend_text(self, text: str, confidence: float = 0.0) -> tuple[float, int, int]:
+    def _score_legend_text(
+        self, text: str, confidence: float = 0.0
+    ) -> tuple[float, int, int]:
         cleaned = text.strip()
-        ascii_chars = sum(1 for char in cleaned if ord(char) < 128)
-        ascii_ratio = ascii_chars / max(1, len(cleaned))
-        alnum = len(re.findall(r"[A-Za-z0-9]", cleaned))
-        weird = len(re.findall(r"[^A-Za-z0-9 ._+/()\\-]", cleaned))
+        meaningful = len(re.findall(r"[A-Za-z0-9\u4e00-\u9fff\u0370-\u03ff]", cleaned))
+        unsupported = self._unsupported_character_count(cleaned)
         duplicate_numeric_tail = int(
             cleaned.isdigit() and len(cleaned) >= 5 and cleaned[-1] == cleaned[-2]
         )
         return (
-            ascii_ratio * 10 + confidence * 5 - weird * 4 - duplicate_numeric_tail * 4,
-            alnum,
+            confidence * 10
+            + meaningful
+            + min(sum(char in SCIENTIFIC_SYMBOLS for char in cleaned), 3)
+            - unsupported * 4
+            - duplicate_numeric_tail * 4,
+            meaningful,
             len(cleaned),
         )
 
+    def _normalize_axis_title_text(self, text: str) -> str:
+        compact = text.strip().replace(" ", "")
+        if re.fullmatch(r"\d{6,8}", compact):
+            return f"{compact[:-4]} {compact[-4:]}"
+
+        def normalize_token(match: re.Match) -> str:
+            token = match.group(0)
+            if token.upper() == token or token.lower() == token:
+                return token
+            return token.lower()
+
+        return re.sub(r"[A-Za-z]+", normalize_token, text).strip()
+
+    def _ocr_image(self, image: Image.Image) -> str:
+        candidates = self._read_candidates(self._candidate_variants(image))
+        if not candidates:
+            return ""
+        return max(candidates, key=lambda item: (item[1], len(item[0])))[0]
+
     def _ocr_legend_label(self, image: Image.Image) -> str:
-        variants = [
-            image.convert("RGB"),
-            self._preprocess_text_image(image, target_height=48),
-            self._preprocess_text_image(image, target_height=96),
-        ]
-        candidates = []
-        easy_candidates = []
+        candidates = self._read_candidates(
+            self._candidate_variants(image, target_heights=(48, 96))
+        )
+        if not candidates:
+            return ""
+        return max(
+            candidates,
+            key=lambda item: self._score_legend_text(item[0], item[1]),
+        )[0]
 
-        for variant in variants:
-            easy_text, easy_confidence = self._ocr_easy_image(variant)
-            if easy_text:
-                easy_candidates.append((easy_text, easy_confidence))
-                candidates.append(
-                    (
-                        easy_text,
-                        self._score_legend_text(easy_text, easy_confidence + 0.35),
-                    )
-                )
-
-        if easy_candidates:
-            best_easy = max(
-                easy_candidates,
-                key=lambda item: (
-                    len(re.findall(r"[A-Za-z0-9]", item[0])),
-                    item[1],
-                    len(item[0]),
-                ),
-            )
-            if best_easy[1] >= 0.45:
-                return best_easy[0]
-
-        for variant in variants:
-            printed_text, printed_confidence = self._ocr_printed_image(variant)
-            if printed_text:
-                candidates.append(
-                    (
-                        printed_text,
-                        self._score_legend_text(printed_text, printed_confidence),
-                    )
-                )
-
-            trocr_text = self._ocr_image(variant)
-            if trocr_text:
-                candidates.append((trocr_text, self._score_legend_text(trocr_text, 0.5)))
-
+    def _ocr_tick_label(self, image: Image.Image) -> str:
+        candidates = self._read_candidates(self._candidate_variants(image))
         if not candidates:
             return ""
 
-        return max(candidates, key=lambda item: item[1])[0]
+        def score(candidate: tuple[str, float]) -> tuple[int, float, int, int]:
+            text, confidence = candidate
+            numeric = int(bool(re.search(r"\d", text)))
+            valid_symbols = sum(char in "%°℃.,−-+" for char in text)
+            return numeric, confidence, valid_symbols, len(text)
 
-    def _ocr_axis_title(self, image: Image.Image) -> str:
-        variants = [
-            image,
-            image.rotate(90, expand=True),
-            image.rotate(-90, expand=True),
-            image.rotate(180, expand=True),
-        ]
-        candidates = []
-        easy_candidates = []
-        for variant in variants:
-            easy_text, easy_confidence = self._ocr_easy_image(variant)
-            if easy_text:
-                easy_score = self._score_axis_title_text(easy_text)
-                easy_candidates.append((easy_text, easy_confidence, easy_score))
-                candidates.append(
-                    (
-                        easy_text,
-                        (
-                            int(easy_confidence >= 0.5),
-                            *easy_score,
-                            int(easy_confidence * 120),
-                        ),
-                    )
-                )
+        return max(candidates, key=score)[0]
 
-        if easy_candidates:
-            best_easy = max(
-                easy_candidates,
-                key=lambda item: (
-                    len(re.findall(r"[A-Za-z0-9]", item[0])),
-                    item[1],
-                    len(item[0]),
-                ),
+    def _ocr_axis_title(self, image: Image.Image, allow_rotations: bool = True) -> str:
+        orientations = [image]
+        if allow_rotations and image.height > image.width * 1.4:
+            orientations = [image.rotate(-90, expand=True), image.rotate(90, expand=True)]
+
+        variants: list[Image.Image] = []
+        for oriented in orientations:
+            variants.extend(
+                self._candidate_variants(oriented, target_heights=(64, 96))
             )
-            if best_easy[1] >= 0.35:
-                return best_easy[0]
+        candidates = self._read_candidates(variants)
+        if not candidates:
+            return ""
 
-        for variant in variants:
-
-            printed_text, printed_confidence = self._ocr_printed_image(variant)
-            if printed_text:
-                printed_score = self._score_axis_title_text(printed_text)
-                candidates.append(
-                    (
-                        printed_text,
-                        (
-                            int(printed_confidence >= 0.75),
-                            *printed_score,
-                            int(printed_confidence * 100),
-                        ),
-                    )
-                )
-
-            trocr_text = self._ocr_image(variant)
-            candidates.append((trocr_text, (0, *self._score_axis_title_text(trocr_text), 0)))
-
-        return max(candidates, key=lambda item: item[1])[0]
+        text = max(
+            candidates,
+            key=lambda item: (
+                int(item[1] >= 0.5),
+                *self._score_axis_title_text(item[0]),
+                item[1],
+            ),
+        )[0]
+        return self._normalize_axis_title_text(text)
 
     def inference(self, path: str) -> tuple[str, str]:
-        """
-        Run OCR on a single image.
-        
-        Args:
-            path: Path to the image file
-            
-        Returns:
-            Tuple of (path, extracted_text)
-        """
+        """Run OCR on a single cropped chart text image."""
         image = Image.open(path)
-
         normalized_path = path.replace("\\", "/")
         if "legend_label" in normalized_path:
             generated_text = self._ocr_legend_label(image)
-        elif any(kind in normalized_path for kind in ("y_title", "x_title", "chart_title")):
-            generated_text = self._ocr_axis_title(image)
+        elif "xlabels" in normalized_path or "ylabels" in normalized_path:
+            generated_text = self._ocr_tick_label(image)
+        elif "y_title" in normalized_path:
+            generated_text = self._ocr_axis_title(image, allow_rotations=True)
+        elif any(kind in normalized_path for kind in ("x_title", "chart_title")):
+            generated_text = self._ocr_axis_title(image, allow_rotations=False)
         else:
             generated_text = self._ocr_image(image)
-
         return path, generated_text
 
     def inference_batch(self, paths: list[str]) -> list[tuple[str, str]]:
-        """
-        Run OCR on multiple images.
-        
-        Args:
-            paths: List of paths to image files
-            
-        Returns:
-            List of tuples (path, extracted_text)
-        """
+        """Run OCR on multiple cropped chart text images."""
         results = []
         for path in paths:
             try:
-                result = self.inference(path)
-                results.append(result)
-            except Exception as e:
-                logger.error(f"OCR failed for {path}: {e}")
+                results.append(self.inference(path))
+            except Exception as error:
+                logger.error(f"OCR failed for {path}: {error}")
                 results.append((path, ""))
         return results

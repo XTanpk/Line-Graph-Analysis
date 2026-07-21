@@ -12,7 +12,12 @@ from .chartdete import ChartDete
 from .trocr import OCRModel
 
 
-def run_pipeline(input_dir: str, output_dir: str) -> None:
+def run_pipeline(
+    input_dir: str,
+    output_dir: str,
+    axis_mode: str = "auto",
+    line_axis_overrides: dict[str, str] | None = None,
+) -> None:
     """
     Run the full chart data extraction pipeline locally.
     
@@ -83,6 +88,12 @@ def run_pipeline(input_dir: str, output_dir: str) -> None:
     # Step 4: Correct coordinates (convert pixel coords to actual values)
     logger.info("Correcting coordinates...")
     for img in input_files:
-        correct_coordinates(output_dir, img, input_dir=input_dir)
+        correct_coordinates(
+            output_dir,
+            img,
+            input_dir=input_dir,
+            axis_mode=axis_mode,
+            line_axis_overrides=line_axis_overrides,
+        )
 
     logger.info("Local pipeline complete!")
