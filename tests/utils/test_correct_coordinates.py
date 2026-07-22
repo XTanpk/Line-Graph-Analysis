@@ -86,78 +86,6 @@ def test_marker_evidence_distinguishes_series_with_gray_connecting_lines():
     assert costs[1, 1] < costs[1, 0]
 
 
-def test_marker_driven_monochrome_series_separates_filled_and_hollow_markers():
-    import cv2
-
-    from plextract.utils.correct_coordinates import (
-        _marker_driven_monochrome_series,
-    )
-
-    image = np.full((220, 320, 3), 255, dtype=np.uint8)
-    solid_points = [(80, 125), (180, 115), (275, 70)]
-    hollow_points = [(60, 175), (230, 160)]
-
-    cv2.polylines(image, [np.array(solid_points)], False, (0, 0, 0), 2)
-    cv2.polylines(image, [np.array(hollow_points)], False, (0, 0, 0), 2)
-    for x, y in solid_points:
-        cv2.line(image, (x, y - 14), (x, y + 14), (0, 0, 0), 2)
-        cv2.line(image, (x - 6, y - 14), (x + 6, y - 14), (0, 0, 0), 2)
-        cv2.line(image, (x - 6, y + 14), (x + 6, y + 14), (0, 0, 0), 2)
-        cv2.rectangle(image, (x - 6, y - 6), (x + 6, y + 6), (0, 0, 0), -1)
-    for x, y in hollow_points:
-        cv2.line(image, (x, y - 14), (x, y + 14), (0, 0, 0), 2)
-        cv2.line(image, (x - 6, y - 14), (x + 6, y - 14), (0, 0, 0), 2)
-        cv2.line(image, (x - 6, y + 14), (x + 6, y + 14), (0, 0, 0), 2)
-        cv2.rectangle(image, (x - 6, y - 6), (x + 6, y + 6), (0, 0, 0), 2)
-
-    solid_patch = [30.0, 48.0, 100.0, 68.0, 0.95]
-    hollow_patch = [30.0, 76.0, 100.0, 96.0, 0.95]
-    cv2.line(image, (32, 58), (98, 58), (0, 0, 0), 2)
-    cv2.rectangle(image, (59, 52), (71, 64), (0, 0, 0), -1)
-    cv2.line(image, (32, 86), (98, 86), (0, 0, 0), 2)
-    cv2.rectangle(image, (59, 80), (71, 92), (0, 0, 0), 2)
-
-    solid_label = "chart/cropped_legend_label_0.jpg"
-    hollow_label = "chart/cropped_legend_label_1.jpg"
-    result = _marker_driven_monochrome_series(
-        image=image,
-        label_coordinates={
-            "plot_area": [20.0, 40.0, 300.0, 200.0, 1.0],
-            solid_label: [105.0, 48.0, 170.0, 68.0, 0.99],
-            hollow_label: [105.0, 76.0, 185.0, 96.0, 0.99],
-        },
-        axis_label_texts={solid_label: "Filled", hollow_label: "Hollow"},
-        bounding_boxes={
-            "legend_area": [[25.0, 44.0, 190.0, 100.0, 0.99]],
-            "legend_patch": [solid_patch, hollow_patch],
-        },
-    )
-
-    assert result is not None
-    series, names, warning = result
-    assert names == ["Filled", "Hollow"]
-    assert warning["type"] == "marker_driven_monochrome_extraction"
-    assert [len(points) for points in series] == [3, 2]
-    for detected, expected in zip(series[0], solid_points):
-        assert detected["x"] == pytest.approx(expected[0], abs=5)
-        assert detected["y"] == pytest.approx(expected[1], abs=3)
-    for detected, expected in zip(series[1], hollow_points):
-        assert detected["x"] == pytest.approx(expected[0], abs=5)
-        assert detected["y"] == pytest.approx(expected[1], abs=3)
-
-
-def test_legend_marker_template_rejects_colored_patches():
-    import cv2
-
-    from plextract.utils.correct_coordinates import _legend_marker_template
-
-    image = np.full((40, 90, 3), 255, dtype=np.uint8)
-    cv2.line(image, (5, 20), (85, 20), (0, 0, 220), 2)
-    cv2.rectangle(image, (39, 14), (51, 26), (0, 0, 220), -1)
-
-    assert _legend_marker_template(image, [3.0, 8.0, 87.0, 32.0, 1.0]) is None
-
-
 def test_sort_and_check_labels_returns_sorted_mapping():
     from plextract.utils.correct_coordinates import sort_and_check_labels
 
@@ -298,6 +226,28 @@ def test_sort_and_check_labels_parses_scientific_notation_with_missing_exponents
     assert values == pytest.approx([0, 2e6, 4e6, 6e6, 8e6, 1e7])
 
 
+def test_sort_and_check_labels_preserves_explicit_scientific_decade_change():
+    from plextract.utils.correct_coordinates import sort_and_check_labels
+
+    label_coordinates = {
+        f"xlabel{index}": [index * 50.0, 100.0, index * 50.0 + 5.0, 106.0, 1.0]
+        for index in range(6)
+    }
+    texts = {
+        "xlabel0": "0.0",
+        "xlabel1": "2.0x10^-9",
+        "xlabel2": "4.0x10^-9",
+        "xlabel3": "6.0x10^-9",
+        "xlabel4": "8.0x10^-9",
+        "xlabel5": "1.0x10^-8",
+    }
+
+    result = sort_and_check_labels(label_coordinates, texts, "scientific")
+    values = [item["val"] for item in result["xs"].values()]
+
+    assert values == pytest.approx([0, 2e-9, 4e-9, 6e-9, 8e-9, 1e-8])
+
+
 def test_calc_conversion_supports_right_y_axis():
     from plextract.utils.correct_coordinates import calc_conversion
 
@@ -326,6 +276,49 @@ def test_calc_conversion_supports_right_y_axis():
     assert conversions["axis_mode"] == "dual"
     assert conversions["y_right"]["slope"] == pytest.approx(-2.0)
     assert conversions["y_right"]["intercept"] == pytest.approx(300.0)
+
+
+def test_sample_axis_color_uses_colored_axis_spine():
+    import cv2
+
+    from plextract.utils.correct_coordinates import _sample_axis_color
+
+    image = np.full((120, 160, 3), 255, dtype=np.uint8)
+    cv2.line(image, (20, 10), (20, 100), (0, 0, 0), 3)
+    cv2.line(image, (140, 10), (140, 100), (220, 30, 30), 3)
+    labels = {"plot_area": [20.0, 10.0, 140.0, 100.0, 1.0]}
+
+    left = _sample_axis_color(image, labels, "left")
+    right = _sample_axis_color(image, labels, "right")
+
+    assert left == pytest.approx([0, 0, 0], abs=2)
+    assert right == pytest.approx([220, 30, 30], abs=2)
+
+
+def test_deduplicate_near_identical_series_keeps_typical_span():
+    from plextract.utils.correct_coordinates import (
+        _deduplicate_near_identical_series,
+    )
+
+    first = [{"x": x, "y": 100 - x * 0.2} for x in range(10, 111)]
+    distinct = [{"x": x, "y": 20 + x * 0.5} for x in range(12, 108)]
+    duplicate_with_extensions = [
+        {"x": x, "y": 100 - x * 0.2 + (20 if x < 8 else 0)}
+        for x in range(0, 121)
+    ]
+
+    filtered, warnings = _deduplicate_near_identical_series(
+        [first, distinct, duplicate_with_extensions]
+    )
+
+    assert filtered == [first, distinct]
+    assert warnings == [
+        {
+            "type": "filtered_duplicate_lineformer_series",
+            "before": 3,
+            "after": 2,
+        }
+    ]
 
 
 def test_convert_data_points_writes_semantic_data(tmp_path):

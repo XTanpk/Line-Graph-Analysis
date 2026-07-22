@@ -90,6 +90,21 @@ def test_detect_plot_regions_keeps_nested_inset_and_rejects_duplicate():
     assert regions[1]["source"] == "auto"
 
 
+def test_detect_plot_regions_keeps_geometrically_valid_low_confidence_inset():
+    regions = _detect_plot_regions(
+        plot_boxes=[
+            [150.0, 18.0, 1020.0, 747.0, 0.98],
+            [722.0, 387.0, 1010.0, 599.0, 0.113],
+            [300.0, 100.0, 500.0, 250.0, 0.05],
+        ],
+        image_shape=(800, 1100),
+        inset_mode="auto",
+    )
+
+    assert [region["id"] for region in regions] == ["main", "inset_1"]
+    assert regions[1]["bbox"][:4] == [722.0, 387.0, 1010.0, 599.0]
+
+
 def test_detect_plot_regions_supports_manual_override():
     regions = _detect_plot_regions(
         plot_boxes=[[20.0, 10.0, 300.0, 240.0, 0.95]],

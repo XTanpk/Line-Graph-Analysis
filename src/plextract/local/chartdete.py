@@ -117,7 +117,15 @@ def _detect_plot_regions(
                 candidates.append((candidate, "manual"))
     else:
         main_area = max(1.0, _box_area(main_box))
-        for box in credible:
+        # Inset plot boxes are often less confident because labels and curves
+        # occupy much of their small area. Keep this lower threshold scoped to
+        # geometrically nested candidates; main-plot selection remains strict.
+        nested_plot_candidates = [
+            box
+            for box in plot_boxes
+            if box is not main_box and box[4] >= 0.08 and _box_area(box) > 0
+        ]
+        for box in nested_plot_candidates:
             if box is main_box:
                 continue
             area = _box_area(box)
