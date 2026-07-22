@@ -928,6 +928,233 @@ def _legend_entries_from_image(
     return legend_entries
 
 
+def _legend_marker_template(image, patch_box: list[float]):
+    import cv2
+    import numpy as np
+
+    height, width = image.shape[:2]
+    x1, y1, x2, y2 = [int(round(value)) for value in patch_box[:4]]
+    x1, x2 = max(0, x1), min(width, x2)
+    y1, y2 = max(0, y1), min(height, y2)
+    patch = image[y1:y2, x1:x2]
+    if patch.size == 0 or min(patch.shape[:2]) < 8:
+        return None
+
+    hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+    nonwhite = hsv[:, :, 2] < 245
+    if nonwhite.any() and float(np.percentile(hsv[:, :, 1][nonwhite], 95)) > 40:
+        return None
+
+    gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+    _, dark = cv2.threshold(
+        gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU
+    )
+    patch_height, patch_width = gray.shape
+    window_width = min(patch_height | 1, patch_width)
+    half_width = window_width // 2
+    if patch_width <= window_width:
+        center_x = patch_width // 2
+    else:
+        center_x = max(
+            range(half_width, patch_width - half_width),
+            key=lambda x: int(
+                dark[:, x - half_width : x + half_width + 1].sum()
+            ),
+        )
+    template_size = max(7, int(round(patch_height * 0.8)))
+    if template_size % 2 == 0:
+        template_size += 1
+    template_half = template_size // 2
+    center_y = patch_height // 2
+    left = max(0, center_x - template_half)
+    right = min(patch_width, center_x + template_half + 1)
+    top = max(0, center_y - template_half)
+    bottom = min(patch_height, center_y + template_half + 1)
+    template = gray[top:bottom, left:right]
+    template_dark = dark[top:bottom, left:right]
+    if template.size == 0:
+        return None
+
+    center_y1 = max(0, int(round(template.shape[0] * 0.25)))
+    center_y2 = min(template.shape[0], int(round(template.shape[0] * 0.75)))
+    center_x1 = max(0, int(round(template.shape[1] * 0.25)))
+    center_x2 = min(template.shape[1], int(round(template.shape[1] * 0.75)))
+    interior = template_dark[center_y1:center_y2, center_x1:center_x2]
+    fill_ratio = float(np.mean(interior > 0)) if interior.size else 0.0
+    return {
+        "image": template,
+        "fill_ratio": fill_ratio,
+        "size": max(template.shape),
+    }
+
+
+def _marker_template_candidates(
+    gray_image,
+    plot_area: list[float],
+    template,
+    excluded_areas: list[list[float]],
+    threshold: float = 0.65,
+) -> list[dict]:
+    import cv2
+
+    image_height, image_width = gray_image.shape[:2]
+    plot_x1, plot_y1, plot_x2, plot_y2 = [
+        int(round(value)) for value in plot_area[:4]
+    ]
+    plot_x1, plot_x2 = max(0, plot_x1), min(image_width, plot_x2)
+    plot_y1, plot_y2 = max(0, plot_y1), min(image_height, plot_y2)
+    plot = gray_image[plot_y1:plot_y2, plot_x1:plot_x2]
+    candidates = []
+
+    for scale in (0.9, 1.0, 1.1):
+        if scale == 1.0:
+            scaled_template = template
+        else:
+            scaled_template = cv2.resize(
+                template,
+                None,
+                fx=scale,
+                fy=scale,
+                interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC,
+            )
+        template_height, template_width = scaled_template.shape[:2]
+        if (
+            template_height >= plot.shape[0]
+            or template_width >= plot.shape[1]
+            or min(template_height, template_width) < 6
+        ):
+            continue
+
+        scores = cv2.matchTemplate(
+            plot, scaled_template, cv2.TM_CCOEFF_NORMED
+        )
+        suppression_radius = max(template_height, template_width)
+        for _ in range(80):
+            _, max_score, _, location = cv2.minMaxLoc(scores)
+            if max_score < threshold:
+                break
+            local_x, local_y = location
+            center_x = plot_x1 + local_x + template_width / 2
+            center_y = plot_y1 + local_y + template_height / 2
+            scores[
+                max(0, local_y - suppression_radius) : min(
+                    scores.shape[0], local_y + suppression_radius + 1
+                ),
+                max(0, local_x - suppression_radius) : min(
+                    scores.shape[1], local_x + suppression_radius + 1
+                ),
+            ] = -1
+
+            margin = max(template_height, template_width) * 0.45
+            if not (
+                plot_x1 + margin <= center_x <= plot_x2 - margin
+                and plot_y1 + margin <= center_y <= plot_y2 - margin
+            ):
+                continue
+            if any(
+                area[0] - margin <= center_x <= area[2] + margin
+                and area[1] - margin <= center_y <= area[3] + margin
+                for area in excluded_areas
+            ):
+                continue
+            candidates.append(
+                {"x": center_x, "y": center_y, "score": float(max_score)}
+            )
+    return candidates
+
+
+def _marker_driven_monochrome_series(
+    image,
+    label_coordinates: dict,
+    axis_label_texts: dict,
+    bounding_boxes: dict,
+):
+    import cv2
+
+    plot_area = label_coordinates.get("plot_area")
+    if not plot_area:
+        return None
+    entries = _legend_entries_from_image(
+        image=image,
+        label_coordinates=label_coordinates,
+        axis_label_texts=axis_label_texts,
+        bounding_boxes=bounding_boxes,
+    )
+    if len(entries) < 2 or any(entry.get("patch_box") is None for entry in entries):
+        return None
+
+    templates = [
+        _legend_marker_template(image, entry["patch_box"]) for entry in entries
+    ]
+    if any(template is None for template in templates):
+        return None
+    fill_ratios = [template["fill_ratio"] for template in templates]
+    if max(fill_ratios) - min(fill_ratios) < 0.18:
+        return None
+
+    gray_image = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    excluded_areas = [
+        area for area in bounding_boxes.get("legend_area", []) if area[4] >= 0.25
+    ]
+    all_candidates = []
+    for template_index, template in enumerate(templates):
+        for candidate in _marker_template_candidates(
+            gray_image=gray_image,
+            plot_area=plot_area,
+            template=template["image"],
+            excluded_areas=excluded_areas,
+        ):
+            candidate["template_index"] = template_index
+            candidate["marker_size"] = template["size"]
+            all_candidates.append(candidate)
+
+    accepted = []
+    for candidate in sorted(
+        all_candidates, key=lambda item: item["score"], reverse=True
+    ):
+        if any(
+            (candidate["x"] - existing["x"]) ** 2
+            + (candidate["y"] - existing["y"]) ** 2
+            <= (max(candidate["marker_size"], existing["marker_size"]) * 1.15)
+            ** 2
+            for existing in accepted
+        ):
+            continue
+        accepted.append(candidate)
+
+    series = []
+    for template_index in range(len(templates)):
+        points = sorted(
+            [
+                {"x": candidate["x"], "y": candidate["y"]}
+                for candidate in accepted
+                if candidate["template_index"] == template_index
+            ],
+            key=lambda point: point["x"],
+        )
+        deduplicated = []
+        minimum_x_gap = templates[template_index]["size"] * 0.65
+        for point in points:
+            if deduplicated and point["x"] - deduplicated[-1]["x"] < minimum_x_gap:
+                continue
+            deduplicated.append(point)
+        if len(deduplicated) < 2:
+            return None
+        series.append(deduplicated)
+
+    names = _dedupe_names([entry["name"] for entry in entries])
+    return (
+        series,
+        names,
+        {
+            "type": "marker_driven_monochrome_extraction",
+            "observed_point_counts": {
+                name: len(points) for name, points in zip(names, series)
+            },
+        },
+    )
+
+
 def _trace_series_by_color(image, plot_area: list[float], color) -> list[dict] | None:
     import cv2
     import numpy as np
@@ -1353,13 +1580,29 @@ def convert_data_points(
     source_image_path = source_image_path or _find_source_image(
         base_output_dir, img, input_dir
     )
-    all_lineseries, line_names, warnings = _coordinate_lines_with_legends(
-        all_lineseries=all_lineseries,
-        label_coordinates=label_coordinates,
-        axis_label_texts=axis_label_texts,
-        bounding_boxes=bounding_boxes or {},
-        source_image_path=source_image_path,
-    )
+    marker_result = None
+    if source_image_path and bounding_boxes:
+        import cv2
+
+        source_image = cv2.imread(source_image_path)
+        if source_image is not None:
+            marker_result = _marker_driven_monochrome_series(
+                image=source_image,
+                label_coordinates=label_coordinates,
+                axis_label_texts=axis_label_texts,
+                bounding_boxes=bounding_boxes,
+            )
+    if marker_result is not None:
+        all_lineseries, line_names, marker_warning = marker_result
+        warnings = [marker_warning]
+    else:
+        all_lineseries, line_names, warnings = _coordinate_lines_with_legends(
+            all_lineseries=all_lineseries,
+            label_coordinates=label_coordinates,
+            axis_label_texts=axis_label_texts,
+            bounding_boxes=bounding_boxes or {},
+            source_image_path=source_image_path,
+        )
     line_y_axes, axis_warnings = _assign_series_y_axes(
         all_lineseries=all_lineseries,
         line_names=line_names,
